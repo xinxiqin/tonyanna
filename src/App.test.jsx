@@ -1,8 +1,29 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import App from './App';
 
-test('renders the heading and photos', () => {
+test('renders the hero heading, year chapter, and framed photos', () => {
   render(<App />);
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/love/i);
-  expect(screen.getAllByRole('img')).toHaveLength(2);
+  expect(screen.getByRole('heading', { level: 2, name: '2025' })).toBeInTheDocument();
+  expect(screen.getAllByRole('img')).toHaveLength(3);
+});
+
+test('opens lightbox, navigates between unique moments, and closes on Escape', () => {
+  render(<App />);
+
+  userEvent.click(
+    screen.getByRole('button', { name: /view larger photo: enson/i })
+  );
+
+  const dialog = screen.getByRole('dialog');
+  expect(dialog).toBeInTheDocument();
+  expect(within(dialog).getByText('01 / 02')).toBeInTheDocument();
+
+  userEvent.click(within(dialog).getByRole('button', { name: /next photo/i }));
+  expect(within(dialog).getByText('02 / 02')).toBeInTheDocument();
+  expect(within(dialog).getByText('UNC')).toBeInTheDocument();
+
+  userEvent.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
