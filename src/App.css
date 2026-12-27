@@ -511,12 +511,6 @@
   min-width: 0;
 }
 
-.lightbox-figure picture {
-  display: flex;
-  justify-content: center;
-  max-height: calc(100vh - 180px);
-}
-
 .lightbox-image {
   display: block;
   width: auto;
