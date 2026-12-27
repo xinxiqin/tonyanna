@@ -6,17 +6,18 @@ import {
   processPhotoFile,
 } from '../utils/imageProcessor';
 import {
-  clearPublishConfig,
-  loadPublishConfig,
-  publishMomentToGitHub,
-  savePublishConfig,
-} from '../utils/githubPublisher';
+  clearPasscode,
+  isAwsConfigured,
+  loadSavedPasscode,
+  savePasscode,
+  uploadCloudMoment,
+} from '../utils/awsApi';
 
 const DEFAULT_PEOPLE = ['Tony', 'Anna', 'Mom', 'Dad'];
 
-function UploadModal({ isOpen, onClose, onSaveLocal, onPublished }) {
+function UploadModal({ isOpen, onClose, onUploaded }) {
   const fileInputRef = useRef(null);
-  const dialogRef = useRef(null);
+  const awsReady = isAwsConfigured();
 
   const [isDragging, setIsDragging] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -24,7 +25,7 @@ function UploadModal({ isOpen, onClose, onSaveLocal, onPublished }) {
   const [statusMessage, setStatusMessage] = useState('');
   const [error, setError] = useState('');
 
-  const [processed, setProcessed] = useState(null); // { width, height, fullBlob, thumbBlob }
+  const [processed, setProcessed] = useState(null);
   const [previewUrl, setPreviewUrl] = useState('');
 
   const [place, setPlace] = useState('');
@@ -34,12 +35,17 @@ function UploadModal({ isOpen, onClose, onSaveLocal, onPublished }) {
   const [note, setNote] = useState('');
   const [featured, setFeatured] = useState(false);
 
-  const [showPublishSettings, setShowPublishSettings] = useState(false);
-  const [publishConfig, setPublishConfig] = useState(() => loadPublishConfig());
+  const [passcode, setPasscode] = useState(() => loadSavedPasscode());
+  const [rememberPasscode, setRememberPasscode] = useState(() =>
+    Boolean(loadSavedPasscode())
+  );
 
   useEffect(() => {
     if (!isOpen) return undefined;
-    setPublishConfig(loadPublishConfig());
+    const saved = loadSavedPasscode();
+    setPasscode(saved);
+    setRememberPasscode(Boolean(saved));
+
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
@@ -120,15 +126,25 @@ function UploadModal({ isOpen, onClose, onSaveLocal, onPublished }) {
     setCustomPerson('');
   };
 
-  const buildMomentData = () => {
+  const handleUpload = async () => {
+    setError('');
     const cleanPlace = place.trim();
+
+    if (!awsReady) {
+      setError('AWS backend is not connected yet. Deploy aws/template.yaml and set REACT_APP_API_URL.');
+      return;
+    }
     if (!processed) {
       setError('Please choose a photo first.');
-      return null;
+      return;
     }
     if (!cleanPlace) {
       setError('Please add a place or title for this moment.');
-      return null;
+      return;
+    }
+    if (!passcode.trim()) {
+      setError('Please enter the family passcode to upload.');
+      return;
     }
 
     const displayDate = formatIsoDate(isoDate);
@@ -139,91 +155,46 @@ function UploadModal({ isOpen, onClose, onSaveLocal, onPublished }) {
       ? `${peopleText} at ${cleanPlace} — ${note.trim()}`
       : `${peopleText} at ${cleanPlace} on ${displayDate}`;
 
-    return {
-      id,
-      width: processed.width,
-      height: processed.height,
-      year,
-      date: displayDate,
-      place: cleanPlace,
-      people,
-      note: note.trim(),
-      alt,
-      featured,
-      createdAt: Date.now(),
-    };
-  };
-
-  const handleSaveLocal = async () => {
-    setError('');
-    const moment = buildMomentData();
-    if (!moment) return;
-
     setIsSubmitting(true);
-    setStatusMessage('Saving on this device…');
+    setStatusMessage('Uploading to AWS…');
+
     try {
-      await onSaveLocal({
-        ...moment,
+      const savedMoment = await uploadCloudMoment({
+        moment: {
+          id,
+          width: processed.width,
+          height: processed.height,
+          year,
+          date: displayDate,
+          place: cleanPlace,
+          people,
+          note: note.trim(),
+          alt,
+          featured,
+        },
         fullBlob: processed.fullBlob,
         thumbBlob: processed.thumbBlob,
+        passcode: passcode.trim(),
       });
+
+      if (rememberPasscode) {
+        savePasscode(passcode.trim());
+      } else {
+        clearPasscode();
+      }
+
+      onUploaded?.(savedMoment);
       resetForm();
       onClose();
     } catch (err) {
-      setError(err.message || 'Could not save photo.');
+      setError(err.message || 'Upload failed. Please try again.');
     } finally {
       setIsSubmitting(false);
       setStatusMessage('');
     }
-  };
-
-  const handlePublish = async () => {
-    setError('');
-    const moment = buildMomentData();
-    if (!moment) return;
-
-    if (!publishConfig.token.trim()) {
-      setShowPublishSettings(true);
-      setError('Add your GitHub token below once to publish directly to tonyanna.com.');
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      savePublishConfig(publishConfig);
-      const result = await publishMomentToGitHub({
-        config: publishConfig,
-        moment,
-        fullBlob: processed.fullBlob,
-        thumbBlob: processed.thumbBlob,
-        onProgress: setStatusMessage,
-      });
-
-      // Keep it visible locally immediately while the live site rebuilds
-      await onSaveLocal({
-        ...moment,
-        fullBlob: processed.fullBlob,
-        thumbBlob: processed.thumbBlob,
-        publishedCommit: result.commitSha,
-      });
-      onPublished?.(moment, result);
-      resetForm();
-      onClose();
-    } catch (err) {
-      setError(err.message || 'Could not publish photo to GitHub.');
-    } finally {
-      setIsSubmitting(false);
-      setStatusMessage('');
-    }
-  };
-
-  const handleForgetToken = () => {
-    clearPublishConfig();
-    setPublishConfig((prev) => ({ ...prev, token: '' }));
   };
 
   const allChips = Array.from(new Set([...DEFAULT_PEOPLE, ...people]));
-  const hasToken = Boolean(publishConfig.token.trim());
   const displayPlace = place.trim() || 'Place name';
   const displayDate = formatIsoDate(isoDate) || 'Date';
 
@@ -237,10 +208,10 @@ function UploadModal({ isOpen, onClose, onSaveLocal, onPublished }) {
         if (event.target === event.currentTarget && !isSubmitting) onClose();
       }}
     >
-      <div className="upload-modal" ref={dialogRef}>
+      <div className="upload-modal">
         <div className="upload-header">
           <div>
-            <p className="upload-eyebrow">New moment</p>
+            <p className="upload-eyebrow">Live AWS upload</p>
             <h2 id="upload-modal-title">Add a photo</h2>
           </div>
           <button
@@ -253,6 +224,15 @@ function UploadModal({ isOpen, onClose, onSaveLocal, onPublished }) {
             <span aria-hidden="true">×</span>
           </button>
         </div>
+
+        {!awsReady && (
+          <div className="setup-banner" role="note">
+            <strong>Finish AWS setup once:</strong> deploy <code>aws/template.yaml</code> in
+            CloudFormation and set <code>REACT_APP_API_URL</code> in Amplify Environment
+            Variables (steps in <code>aws/README.md</code>). Uploads will appear instantly
+            on every device once connected.
+          </div>
+        )}
 
         <div className="upload-body">
           <div className="upload-preview-col">
@@ -418,90 +398,31 @@ function UploadModal({ isOpen, onClose, onSaveLocal, onPublished }) {
               <span>Feature this photo in the hero</span>
             </label>
 
-            <div className="publish-settings">
-              <button
-                type="button"
-                className="settings-toggle"
-                onClick={() => setShowPublishSettings((prev) => !prev)}
-                aria-expanded={showPublishSettings}
-              >
-                <span>
-                  Publishing settings {hasToken ? '· Connected' : '· Not connected'}
-                </span>
-                <span aria-hidden="true">{showPublishSettings ? '−' : '+'}</span>
-              </button>
-
-              {showPublishSettings && (
-                <div className="settings-panel">
-                  <p className="settings-help">
-                    To publish straight to <strong>tonyanna.com</strong> for everyone, paste a
-                    fine-grained GitHub token with <strong>Contents: Read and write</strong>{' '}
-                    access to <code>{publishConfig.owner}/{publishConfig.repo}</code>. It stays
-                    only in this browser.
-                  </p>
-                  <label className="field">
-                    <span className="field-label">GitHub Token</span>
-                    <input
-                      type="password"
-                      placeholder="github_pat_..."
-                      value={publishConfig.token}
-                      onChange={(event) => {
-                        const next = { ...publishConfig, token: event.target.value };
-                        setPublishConfig(next);
-                        savePublishConfig(next);
-                      }}
-                      autoComplete="off"
-                    />
-                  </label>
-                  <div className="settings-row">
-                    <label className="field">
-                      <span className="field-label">Owner</span>
-                      <input
-                        type="text"
-                        value={publishConfig.owner}
-                        onChange={(event) => {
-                          const next = { ...publishConfig, owner: event.target.value };
-                          setPublishConfig(next);
-                          savePublishConfig(next);
-                        }}
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Repo</span>
-                      <input
-                        type="text"
-                        value={publishConfig.repo}
-                        onChange={(event) => {
-                          const next = { ...publishConfig, repo: event.target.value };
-                          setPublishConfig(next);
-                          savePublishConfig(next);
-                        }}
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Branch</span>
-                      <input
-                        type="text"
-                        value={publishConfig.branch}
-                        onChange={(event) => {
-                          const next = { ...publishConfig, branch: event.target.value };
-                          setPublishConfig(next);
-                          savePublishConfig(next);
-                        }}
-                      />
-                    </label>
-                  </div>
-                  {hasToken && (
-                    <button
-                      type="button"
-                      className="btn-link"
-                      onClick={handleForgetToken}
-                    >
-                      Forget saved token
-                    </button>
-                  )}
-                </div>
-              )}
+            <div className="passcode-box">
+              <label className="field">
+                <span className="field-label">Family passcode</span>
+                <input
+                  type="password"
+                  placeholder="Enter your upload passcode"
+                  value={passcode}
+                  onChange={(event) => setPasscode(event.target.value)}
+                  autoComplete="current-password"
+                  disabled={isSubmitting}
+                />
+              </label>
+              <label className="checkbox-field small-check">
+                <input
+                  type="checkbox"
+                  checked={rememberPasscode}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setRememberPasscode(checked);
+                    if (!checked) clearPasscode();
+                  }}
+                  disabled={isSubmitting}
+                />
+                <span>Remember passcode on this device</span>
+              </label>
             </div>
           </div>
         </div>
@@ -516,18 +437,18 @@ function UploadModal({ isOpen, onClose, onSaveLocal, onPublished }) {
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={handleSaveLocal}
-            disabled={isSubmitting || isProcessing}
+            onClick={onClose}
+            disabled={isSubmitting}
           >
-            Save on this device
+            Cancel
           </button>
           <button
             type="button"
             className="btn btn-primary"
-            onClick={handlePublish}
-            disabled={isSubmitting || isProcessing}
+            onClick={handleUpload}
+            disabled={isSubmitting || isProcessing || !awsReady}
           >
-            {isSubmitting && statusMessage ? statusMessage : 'Publish to tonyanna.com'}
+            {isSubmitting && statusMessage ? statusMessage : 'Upload to tonyanna.com'}
           </button>
         </div>
       </div>

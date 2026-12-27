@@ -5,22 +5,19 @@ import MomentPicture from './components/MomentPicture';
 import Lightbox from './components/Lightbox';
 import UploadModal from './components/UploadModal';
 import {
-  deleteLocalMoment,
-  listLocalMoments,
-  saveLocalMoment,
-} from './utils/localMomentsStore';
-import { loadPublishConfig, publishMomentToGitHub } from './utils/githubPublisher';
+  deleteCloudMoment,
+  fetchCloudMoments,
+  isAwsConfigured,
+  loadSavedPasscode,
+} from './utils/awsApi';
 import './App.css';
 
 function App() {
-  const [localRecords, setLocalRecords] = useState([]);
-  const [objectUrls, setObjectUrls] = useState({});
-  const objectUrlsRef = useRef({});
-
+  const [cloudMoments, setCloudMoments] = useState([]);
   const [activeIndex, setActiveIndex] = useState(null);
   const [selectedPerson, setSelectedPerson] = useState('All');
   const [isUploadOpen, setIsUploadOpen] = useState(false);
-  const [isPublishingId, setIsPublishingId] = useState(null);
+  const [isDeletingId, setIsDeletingId] = useState(null);
   const [toast, setToast] = useState(null);
 
   const lastTriggerRef = useRef(null);
@@ -35,98 +32,32 @@ function App() {
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      Object.values(objectUrlsRef.current).forEach((entry) => {
-        if (entry.full) URL.revokeObjectURL(entry.full);
-        if (entry.thumb) URL.revokeObjectURL(entry.thumb);
-      });
     };
   }, []);
 
-  // Load any locally saved/pending photos from IndexedDB and drop copies now live in staticMoments
   useEffect(() => {
+    if (!isAwsConfigured()) return undefined;
     let cancelled = false;
-    const staticIds = new Set(staticMoments.map((m) => m.id));
 
-    listLocalMoments().then(async (records) => {
-      if (cancelled) return;
-      const keep = [];
-      for (const rec of records) {
-        if (staticIds.has(rec.id)) {
-          deleteLocalMoment(rec.id).catch(() => {});
-        } else {
-          keep.push(rec);
+    fetchCloudMoments()
+      .then((items) => {
+        if (!cancelled && items.length > 0) {
+          setCloudMoments(items);
         }
-      }
-      if (keep.length > 0) {
-        setLocalRecords(keep);
-      }
-    });
+      })
+      .catch(() => {
+        // Keep showing built-in photos silently if network is temporarily unavailable
+      });
 
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // Keep blob URLs in sync with localRecords
-  useEffect(() => {
-    if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
-      return;
-    }
-
-    const nextMap = { ...objectUrlsRef.current };
-    const activeIds = new Set(localRecords.map((r) => r.id));
-    let changed = false;
-
-    Object.keys(nextMap).forEach((id) => {
-      if (!activeIds.has(id)) {
-        if (nextMap[id].full) URL.revokeObjectURL(nextMap[id].full);
-        if (nextMap[id].thumb) URL.revokeObjectURL(nextMap[id].thumb);
-        delete nextMap[id];
-        changed = true;
-      }
-    });
-
-    localRecords.forEach((rec) => {
-      if (!nextMap[rec.id] && rec.fullBlob) {
-        const full = URL.createObjectURL(rec.fullBlob);
-        const thumb = rec.thumbBlob ? URL.createObjectURL(rec.thumbBlob) : full;
-        nextMap[rec.id] = { full, thumb };
-        changed = true;
-      }
-    });
-
-    if (changed) {
-      objectUrlsRef.current = nextMap;
-      setObjectUrls(nextMap);
-    }
-  }, [localRecords]);
-
-  // Merge local drafts/pending publishes with static moments
   const allMoments = useMemo(() => {
-    const localHydrated = localRecords.map((rec) => {
-      const urls = objectUrls[rec.id] || {};
-      return {
-        id: rec.id,
-        src: urls.full || '',
-        src800: urls.thumb || urls.full || '',
-        width: rec.width,
-        height: rec.height,
-        year: rec.year,
-        date: rec.date,
-        place: rec.place,
-        people: rec.people || [],
-        note: rec.note || '',
-        alt: rec.alt || `${rec.place}, ${rec.date}`,
-        featured: Boolean(rec.featured),
-        isLocal: true,
-        publishedCommit: rec.publishedCommit || null,
-        fullBlob: rec.fullBlob,
-        thumbBlob: rec.thumbBlob,
-      };
-    });
-
-    return [...localHydrated, ...staticMoments];
-  }, [localRecords, objectUrls]);
+    const cloudHydrated = cloudMoments.map((m) => ({ ...m, isCloud: true }));
+    return [...cloudHydrated, ...staticMoments];
+  }, [cloudMoments]);
 
   const featuredMoment = useMemo(
     () => allMoments.find((m) => m.featured) || allMoments[0],
@@ -179,77 +110,45 @@ function App() {
     }
   }, []);
 
-  const handleSaveLocal = useCallback(
-    async (record) => {
-      await saveLocalMoment(record);
-      setLocalRecords((prev) => {
-        const filtered = prev.filter((r) => r.id !== record.id);
-        return [record, ...filtered];
+  const handleUploaded = useCallback(
+    (savedMoment) => {
+      setCloudMoments((prev) => {
+        const cleaned = savedMoment.featured
+          ? prev.map((m) => ({ ...m, featured: false }))
+          : prev;
+        return [savedMoment, ...cleaned.filter((m) => m.id !== savedMoment.id)];
       });
-      if (!record.publishedCommit) {
-        showToast(`Saved “${record.place}” on this device.`, 'success');
-      }
+      showToast(`Uploaded “${savedMoment.place}” — it is now live for everyone.`, 'success');
     },
     [showToast]
   );
 
-  const handlePublished = useCallback(
-    (moment) => {
-      showToast(
-        `Published “${moment.place}” to GitHub! It will appear for everyone after the site rebuilds (~1–2 min).`,
-        'success'
-      );
-    },
-    [showToast]
-  );
-
-  const handleDeleteLocal = useCallback(
-    async (id) => {
-      const target = localRecords.find((r) => r.id === id);
-      await deleteLocalMoment(id);
-      setLocalRecords((prev) => prev.filter((r) => r.id !== id));
-      setActiveIndex(null);
-      if (target) {
-        showToast(`Removed “${target.place}” from this device.`);
-      }
-    },
-    [localRecords, showToast]
-  );
-
-  const handlePublishLocal = useCallback(
+  const handleDeleteCloud = useCallback(
     async (moment) => {
-      const config = loadPublishConfig();
-      if (!config.token.trim()) {
-        setActiveIndex(null);
-        setIsUploadOpen(true);
-        showToast('Connect your GitHub token in Publishing settings to publish live.', 'info');
-        return;
+      const confirmed = window.confirm(
+        `Delete “${moment.place}” (${moment.date}) from tonyanna.com for everyone?`
+      );
+      if (!confirmed) return;
+
+      let passcode = loadSavedPasscode();
+      if (!passcode) {
+        passcode = window.prompt('Enter your family passcode to delete this photo:') || '';
       }
+      if (!passcode.trim()) return;
 
-      const rawRecord = localRecords.find((r) => r.id === moment.id);
-      if (!rawRecord?.fullBlob) return;
-
-      setIsPublishingId(moment.id);
+      setIsDeletingId(moment.id);
       try {
-        const result = await publishMomentToGitHub({
-          config,
-          moment: rawRecord,
-          fullBlob: rawRecord.fullBlob,
-          thumbBlob: rawRecord.thumbBlob || rawRecord.fullBlob,
-        });
-        const updated = { ...rawRecord, publishedCommit: result.commitSha };
-        await saveLocalMoment(updated);
-        setLocalRecords((prev) =>
-          prev.map((r) => (r.id === moment.id ? updated : r))
-        );
-        handlePublished(rawRecord, result);
+        await deleteCloudMoment({ id: moment.id, passcode: passcode.trim() });
+        setCloudMoments((prev) => prev.filter((m) => m.id !== moment.id));
+        setActiveIndex(null);
+        showToast(`Deleted “${moment.place}”.`);
       } catch (err) {
-        showToast(err.message || 'Could not publish photo.', 'error');
+        showToast(err.message || 'Could not delete photo.', 'error');
       } finally {
-        setIsPublishingId(null);
+        setIsDeletingId(null);
       }
     },
-    [localRecords, handlePublished, showToast]
+    [showToast]
   );
 
   const momentCountLabel = `${allMoments.length} ${allMoments.length === 1 ? 'moment' : 'moments'}`;
@@ -415,11 +314,6 @@ function App() {
                                 : '(max-width: 767px) 92vw, 600px'
                             }
                           />
-                          {m.isLocal && (
-                            <span className="local-badge">
-                              {m.publishedCommit ? 'Publishing…' : 'On this device'}
-                            </span>
-                          )}
                         </div>
                         <figcaption className="print-caption">
                           <div className="print-caption-top">
@@ -452,16 +346,14 @@ function App() {
         activeIndex={activeIndex}
         onClose={closeLightbox}
         onNavigate={setActiveIndex}
-        onDeleteLocal={handleDeleteLocal}
-        onPublishLocal={handlePublishLocal}
-        isPublishingId={isPublishingId}
+        onDeleteCloud={handleDeleteCloud}
+        isDeletingId={isDeletingId}
       />
 
       <UploadModal
         isOpen={isUploadOpen}
         onClose={() => setIsUploadOpen(false)}
-        onSaveLocal={handleSaveLocal}
-        onPublished={handlePublished}
+        onUploaded={handleUploaded}
       />
 
       {toast && (

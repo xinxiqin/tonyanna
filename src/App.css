@@ -272,21 +272,6 @@
   background: var(--paper-deep);
 }
 
-.local-badge {
-  position: absolute;
-  top: 0.65rem;
-  left: 0.65rem;
-  padding: 0.28rem 0.65rem;
-  border-radius: 999px;
-  background: rgba(42, 34, 29, 0.78);
-  color: #fffdf9;
-  font-size: 0.68rem;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  backdrop-filter: blur(4px);
-}
-
 .print-media img {
   display: block;
   width: 100%;
@@ -935,60 +920,37 @@
   accent-color: var(--accent);
 }
 
-.publish-settings {
-  margin-top: 0.25rem;
+.setup-banner {
+  margin: 1rem 1.75rem 0;
+  padding: 0.78rem 1rem;
+  border-radius: 8px;
+  background: rgba(196, 85, 63, 0.1);
+  border: 1px solid rgba(196, 85, 63, 0.25);
+  color: #6b2618;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.setup-banner code {
+  background: rgba(255, 255, 255, 0.65);
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.78rem;
+}
+
+.passcode-box {
+  padding: 0.9rem;
   border: 1px solid var(--rule);
   border-radius: 8px;
   background: var(--paper-deep);
-  overflow: hidden;
-}
-
-.settings-toggle {
-  width: 100%;
-  padding: 0.65rem 0.9rem;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font-family: var(--sans);
-  font-size: 0.82rem;
-  font-weight: 500;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  cursor: pointer;
-}
-
-.settings-panel {
-  padding: 0 0.9rem 0.95rem;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  border-top: 1px solid var(--rule);
+  gap: 0.65rem;
 }
 
-.settings-help {
-  margin: 0.75rem 0 0;
-  font-size: 0.78rem;
-  line-height: 1.5;
+.small-check {
+  font-size: 0.8rem;
   color: var(--muted);
-}
-
-.settings-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.5rem;
-}
-
-.btn-link {
-  align-self: flex-start;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font-family: var(--sans);
-  font-size: 0.78rem;
-  text-decoration: underline;
-  cursor: pointer;
 }
 
 .upload-status {
@@ -1139,8 +1101,8 @@
     min-height: 200px;
   }
 
-  .settings-row {
-    grid-template-columns: 1fr;
+  .setup-banner {
+    margin: 0.9rem 1.25rem 0;
   }
 
   .upload-header,

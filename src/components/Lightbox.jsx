@@ -6,9 +6,8 @@ function Lightbox({
   activeIndex,
   onClose,
   onNavigate,
-  onDeleteLocal,
-  onPublishLocal,
-  isPublishingId,
+  onDeleteCloud,
+  isDeletingId,
 }) {
   const closeButtonRef = useRef(null);
   const isOpen = activeIndex !== null && activeIndex >= 0 && activeIndex < moments.length;
@@ -43,7 +42,7 @@ function Lightbox({
 
   const isPortrait = moment.height > moment.width;
   const counterLabel = `${String(activeIndex + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
-  const isBusy = isPublishingId === moment.id;
+  const isBusy = isDeletingId === moment.id;
 
   return (
     <div
@@ -56,11 +55,7 @@ function Lightbox({
       }}
     >
       <div className="lightbox-topbar">
-        <span className="lightbox-counter">
-          {counterLabel}
-          {moment.isLocal && !moment.publishedCommit && ' · Saved on this device'}
-          {moment.isLocal && moment.publishedCommit && ' · Publishing…'}
-        </span>
+        <span className="lightbox-counter">{counterLabel}</span>
         <button
           ref={closeButtonRef}
           type="button"
@@ -113,28 +108,16 @@ function Lightbox({
             </div>
             {moment.note && <p className="lightbox-note">{moment.note}</p>}
 
-            {moment.isLocal && (
+            {moment.isCloud && onDeleteCloud && (
               <div className="lightbox-actions">
-                {!moment.publishedCommit && onPublishLocal && (
-                  <button
-                    type="button"
-                    className="lightbox-action-btn is-primary"
-                    onClick={() => onPublishLocal(moment)}
-                    disabled={isBusy}
-                  >
-                    {isBusy ? 'Publishing…' : 'Publish to tonyanna.com'}
-                  </button>
-                )}
-                {onDeleteLocal && (
-                  <button
-                    type="button"
-                    className="lightbox-action-btn"
-                    onClick={() => onDeleteLocal(moment.id)}
-                    disabled={isBusy}
-                  >
-                    Delete
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="lightbox-action-btn"
+                  onClick={() => onDeleteCloud(moment)}
+                  disabled={isBusy}
+                >
+                  {isBusy ? 'Deleting…' : 'Delete photo'}
+                </button>
               </div>
             )}
           </figcaption>

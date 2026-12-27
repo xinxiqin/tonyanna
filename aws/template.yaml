@@ -1,0 +1,202 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Minimal serverless backend for tonyanna.com family photo journal
+  (S3 photo storage, DynamoDB metadata table, and Lambda Function URL API).
+
+Parameters:
+  AdminPasscode:
+    Type: String
+    NoEcho: true
+    MinLength: 6
+    Description: Family passcode required to upload or delete photos on tonyanna.com (at least 6 characters).
+
+  AllowedOrigins:
+    Type: CommaDelimitedList
+    Default: https://tonyanna.com,https://www.tonyanna.com,http://localhost:3000
+    Description: Origins allowed to call the photo API via browser CORS.
+
+Resources:
+  MediaBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub tonyanna-photos-${AWS::AccountId}-${AWS::Region}
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: false
+        RestrictPublicBuckets: false
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [GET, HEAD]
+            AllowedOrigins: !Ref AllowedOrigins
+            AllowedHeaders: ['*']
+            MaxAge: 86400
+
+  MediaBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref MediaBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: PublicReadPhotos
+            Effect: Allow
+            Principal: '*'
+            Action: s3:GetObject
+            Resource: !Sub ${MediaBucket.Arn}/photos/*
+
+  MomentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${AWS::StackName}-moments
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: TonyAnnaPhotoAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub ${MediaBucket.Arn}/photos/*
+              - Effect: Allow
+                Action:
+                  - dynamodb:Scan
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                Resource: !GetAtt MomentsTable.Arn
+
+  ApiFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-api
+      Runtime: nodejs20.x
+      Handler: index.handler
+      Role: !GetAtt ApiRole.Arn
+      MemorySize: 256
+      Timeout: 20
+      Environment:
+        Variables:
+          BUCKET_NAME: !Ref MediaBucket
+          TABLE_NAME: !Ref MomentsTable
+          BUCKET_REGION: !Ref AWS::Region
+          ADMIN_PASSCODE: !Ref AdminPasscode
+      Code:
+        ZipFile: |
+          const crypto=require('crypto');
+          const {S3Client,PutObjectCommand,DeleteObjectCommand}=require('@aws-sdk/client-s3');
+          const {DynamoDBClient}=require('@aws-sdk/client-dynamodb');
+          const {DynamoDBDocumentClient,ScanCommand,PutCommand,UpdateCommand,DeleteCommand}=require('@aws-sdk/lib-dynamodb');
+          const s3=new S3Client({});
+          const ddb=DynamoDBDocumentClient.from(new DynamoDBClient({}));
+          const {BUCKET_NAME:B,TABLE_NAME:T,BUCKET_REGION:R,ADMIN_PASSCODE:P=''}=process.env;
+          const ID=/^[a-z0-9][a-z0-9-]{2,80}$/;
+          const res=(s,b)=>({statusCode:s,headers:{'content-type':'application/json'},body:JSON.stringify(b)});
+          const h=(v)=>crypto.createHash('sha256').update(String(v||'')).digest();
+          const auth=(hd)=>P.length>0&&crypto.timingSafeEqual(h(hd?.['x-admin-passcode']||hd?.['X-Admin-Passcode']),h(P));
+          exports.handler=async(ev)=>{
+          const m=ev?.requestContext?.http?.method||'GET',p=ev?.rawPath||'/';
+          if(m==='OPTIONS')return{statusCode:204};
+          try{
+          if(m==='GET'&&p==='/moments'){
+          const {Items=[]}=await ddb.send(new ScanCommand({TableName:T}));
+          return res(200,{moments:Items.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))});
+          }
+          if(m==='POST'&&p==='/moments'){
+          if(!auth(ev.headers))return res(401,{error:'Incorrect family passcode.'});
+          const b=JSON.parse(ev.body||'{}'),id=String(b.id||'').toLowerCase(),place=String(b.place||'').trim().slice(0,80);
+          if(!ID.test(id))return res(400,{error:'Invalid photo ID.'});
+          if(!place||!b.fullBase64||!b.thumbBase64)return res(400,{error:'Missing required fields.'});
+          const fBuf=Buffer.from(b.fullBase64,'base64'),tBuf=Buffer.from(b.thumbBase64,'base64');
+          if(fBuf.length>4e6||tBuf.length>2e6)return res(413,{error:'Image is too large.'});
+          const cc='public, max-age=31536000, immutable';
+          await Promise.all([
+          s3.send(new PutObjectCommand({Bucket:B,Key:`photos/${id}.jpg`,Body:fBuf,ContentType:'image/jpeg',CacheControl:cc})),
+          s3.send(new PutObjectCommand({Bucket:B,Key:`photos/${id}-800.jpg`,Body:tBuf,ContentType:'image/jpeg',CacheControl:cc})),
+          ]);
+          if(b.featured){
+          const sc=await ddb.send(new ScanCommand({TableName:T,FilterExpression:'featured = :t',ExpressionAttributeValues:{':t':true}}));
+          await Promise.all((sc.Items||[]).map((i)=>ddb.send(new UpdateCommand({TableName:T,Key:{id:i.id},UpdateExpression:'SET featured = :f',ExpressionAttributeValues:{':f':false}}))));
+          }
+          const u=`https://${B}.s3.${R}.amazonaws.com/photos/${id}`;
+          const moment={id,src:`${u}.jpg`,src800:`${u}-800.jpg`,width:+b.width||1200,height:+b.height||900,year:+b.year||new Date().getFullYear(),date:String(b.date||'').slice(0,40),place,people:Array.isArray(b.people)?b.people.map((x)=>String(x).trim()).filter(Boolean).slice(0,20):[],note:String(b.note||'').trim().slice(0,300),alt:String(b.alt||place).trim().slice(0,240),featured:!!b.featured,createdAt:Date.now()};
+          await ddb.send(new PutCommand({TableName:T,Item:moment}));
+          return res(201,{moment});
+          }
+          if(m==='DELETE'&&p.startsWith('/moments/')){
+          if(!auth(ev.headers))return res(401,{error:'Incorrect family passcode.'});
+          const id=p.slice(9);
+          if(!ID.test(id))return res(400,{error:'Invalid photo ID.'});
+          await Promise.all([
+          s3.send(new DeleteObjectCommand({Bucket:B,Key:`photos/${id}.jpg`})),
+          s3.send(new DeleteObjectCommand({Bucket:B,Key:`photos/${id}-800.jpg`})),
+          ddb.send(new DeleteCommand({TableName:T,Key:{id}})),
+          ]);
+          return res(200,{deleted:id});
+          }
+          return res(404,{error:'Not found.'});
+          }catch(e){console.error(e);return res(500,{error:'Server error.'});}
+          };
+
+  ApiFunctionUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !Ref ApiFunction
+      AuthType: NONE
+      Cors:
+        AllowOrigins: !Ref AllowedOrigins
+        AllowMethods: [GET, POST, DELETE]
+        AllowHeaders: [content-type, x-admin-passcode]
+        MaxAge: 86400
+
+  ApiFunctionUrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunctionUrl
+      Principal: '*'
+      FunctionUrlAuthType: NONE
+
+  ApiFunctionInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunction
+      Principal: '*'
+      InvokedViaFunctionUrl: true
+
+Outputs:
+  ApiUrl:
+    Description: Set this as REACT_APP_API_URL in AWS Amplify Environment Variables
+    Value: !GetAtt ApiFunctionUrl.FunctionUrl
+  MediaBucketName:
+    Description: S3 bucket storing uploaded family photos
+    Value: !Ref MediaBucket
+  MomentsTableName:
+    Description: DynamoDB table storing uploaded photo metadata
+    Value: !Ref MomentsTable

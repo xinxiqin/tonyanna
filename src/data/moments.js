@@ -1,7 +1,6 @@
-// Add new family moments here — the journal groups entries by year automatically
-// and adapts each print frame to portrait or landscape orientation.
+// Built-in photos bundled with the app. New photos uploaded via the site are stored
+// automatically in AWS S3 + DynamoDB (see aws/README.md).
 const moments = [
-  // @moments-entries
   {
     id: 'enson-2025-06-06',
     src: '/photos/enson-2025-06-06.jpg',
