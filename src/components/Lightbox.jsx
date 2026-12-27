@@ -1,7 +1,15 @@
 import { useEffect, useRef } from 'react';
 import MomentPicture from './MomentPicture';
 
-function Lightbox({ moments, activeIndex, onClose, onNavigate }) {
+function Lightbox({
+  moments,
+  activeIndex,
+  onClose,
+  onNavigate,
+  onDeleteLocal,
+  onPublishLocal,
+  isPublishingId,
+}) {
   const closeButtonRef = useRef(null);
   const isOpen = activeIndex !== null && activeIndex >= 0 && activeIndex < moments.length;
   const moment = isOpen ? moments[activeIndex] : null;
@@ -35,6 +43,7 @@ function Lightbox({ moments, activeIndex, onClose, onNavigate }) {
 
   const isPortrait = moment.height > moment.width;
   const counterLabel = `${String(activeIndex + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
+  const isBusy = isPublishingId === moment.id;
 
   return (
     <div
@@ -47,7 +56,11 @@ function Lightbox({ moments, activeIndex, onClose, onNavigate }) {
       }}
     >
       <div className="lightbox-topbar">
-        <span className="lightbox-counter">{counterLabel}</span>
+        <span className="lightbox-counter">
+          {counterLabel}
+          {moment.isLocal && !moment.publishedCommit && ' · Saved on this device'}
+          {moment.isLocal && moment.publishedCommit && ' · Publishing…'}
+        </span>
         <button
           ref={closeButtonRef}
           type="button"
@@ -67,7 +80,17 @@ function Lightbox({ moments, activeIndex, onClose, onNavigate }) {
             onClick={() => onNavigate((activeIndex - 1 + total) % total)}
             aria-label="Previous photo"
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
               <path d="M15 18l-6-6 6-6" />
             </svg>
           </button>
@@ -76,7 +99,9 @@ function Lightbox({ moments, activeIndex, onClose, onNavigate }) {
         <figure className={`lightbox-figure ${isPortrait ? 'is-portrait' : 'is-landscape'}`}>
           <MomentPicture
             moment={moment}
-            sizes={isPortrait ? '(max-width: 768px) 90vw, 72vh' : '(max-width: 768px) 92vw, 82vw'}
+            sizes={
+              isPortrait ? '(max-width: 768px) 90vw, 72vh' : '(max-width: 768px) 92vw, 82vw'
+            }
             priority
             className="lightbox-image"
           />
@@ -87,6 +112,31 @@ function Lightbox({ moments, activeIndex, onClose, onNavigate }) {
               <span className="lightbox-date">{moment.date}</span>
             </div>
             {moment.note && <p className="lightbox-note">{moment.note}</p>}
+
+            {moment.isLocal && (
+              <div className="lightbox-actions">
+                {!moment.publishedCommit && onPublishLocal && (
+                  <button
+                    type="button"
+                    className="lightbox-action-btn is-primary"
+                    onClick={() => onPublishLocal(moment)}
+                    disabled={isBusy}
+                  >
+                    {isBusy ? 'Publishing…' : 'Publish to tonyanna.com'}
+                  </button>
+                )}
+                {onDeleteLocal && (
+                  <button
+                    type="button"
+                    className="lightbox-action-btn"
+                    onClick={() => onDeleteLocal(moment.id)}
+                    disabled={isBusy}
+                  >
+                    Delete
+                  </button>
+                )}
+              </div>
+            )}
           </figcaption>
         </figure>
 
@@ -97,7 +147,17 @@ function Lightbox({ moments, activeIndex, onClose, onNavigate }) {
             onClick={() => onNavigate((activeIndex + 1) % total)}
             aria-label="Next photo"
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
               <path d="M9 18l6-6-6-6" />
             </svg>
           </button>

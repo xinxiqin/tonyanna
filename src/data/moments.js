@@ -1,6 +1,7 @@
 // Add new family moments here — the journal groups entries by year automatically
 // and adapts each print frame to portrait or landscape orientation.
 const moments = [
+  // @moments-entries
   {
     id: 'enson-2025-06-06',
     src: '/photos/enson-2025-06-06.jpg',

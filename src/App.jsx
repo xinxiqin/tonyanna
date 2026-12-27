@@ -1,33 +1,150 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
-import moments from './data/moments';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import staticMoments from './data/moments';
 import HeartIcon from './components/HeartIcon';
 import MomentPicture from './components/MomentPicture';
 import Lightbox from './components/Lightbox';
+import UploadModal from './components/UploadModal';
+import {
+  deleteLocalMoment,
+  listLocalMoments,
+  saveLocalMoment,
+} from './utils/localMomentsStore';
+import { loadPublishConfig, publishMomentToGitHub } from './utils/githubPublisher';
 import './App.css';
 
 function App() {
+  const [localRecords, setLocalRecords] = useState([]);
+  const [objectUrls, setObjectUrls] = useState({});
+  const objectUrlsRef = useRef({});
+
   const [activeIndex, setActiveIndex] = useState(null);
   const [selectedPerson, setSelectedPerson] = useState('All');
+  const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const [isPublishingId, setIsPublishingId] = useState(null);
+  const [toast, setToast] = useState(null);
+
   const lastTriggerRef = useRef(null);
+  const toastTimerRef = useRef(null);
+
+  const showToast = useCallback((message, tone = 'info') => {
+    setToast({ message, tone });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 5000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      Object.values(objectUrlsRef.current).forEach((entry) => {
+        if (entry.full) URL.revokeObjectURL(entry.full);
+        if (entry.thumb) URL.revokeObjectURL(entry.thumb);
+      });
+    };
+  }, []);
+
+  // Load any locally saved/pending photos from IndexedDB and drop copies now live in staticMoments
+  useEffect(() => {
+    let cancelled = false;
+    const staticIds = new Set(staticMoments.map((m) => m.id));
+
+    listLocalMoments().then(async (records) => {
+      if (cancelled) return;
+      const keep = [];
+      for (const rec of records) {
+        if (staticIds.has(rec.id)) {
+          deleteLocalMoment(rec.id).catch(() => {});
+        } else {
+          keep.push(rec);
+        }
+      }
+      if (keep.length > 0) {
+        setLocalRecords(keep);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Keep blob URLs in sync with localRecords
+  useEffect(() => {
+    if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      return;
+    }
+
+    const nextMap = { ...objectUrlsRef.current };
+    const activeIds = new Set(localRecords.map((r) => r.id));
+    let changed = false;
+
+    Object.keys(nextMap).forEach((id) => {
+      if (!activeIds.has(id)) {
+        if (nextMap[id].full) URL.revokeObjectURL(nextMap[id].full);
+        if (nextMap[id].thumb) URL.revokeObjectURL(nextMap[id].thumb);
+        delete nextMap[id];
+        changed = true;
+      }
+    });
+
+    localRecords.forEach((rec) => {
+      if (!nextMap[rec.id] && rec.fullBlob) {
+        const full = URL.createObjectURL(rec.fullBlob);
+        const thumb = rec.thumbBlob ? URL.createObjectURL(rec.thumbBlob) : full;
+        nextMap[rec.id] = { full, thumb };
+        changed = true;
+      }
+    });
+
+    if (changed) {
+      objectUrlsRef.current = nextMap;
+      setObjectUrls(nextMap);
+    }
+  }, [localRecords]);
+
+  // Merge local drafts/pending publishes with static moments
+  const allMoments = useMemo(() => {
+    const localHydrated = localRecords.map((rec) => {
+      const urls = objectUrls[rec.id] || {};
+      return {
+        id: rec.id,
+        src: urls.full || '',
+        src800: urls.thumb || urls.full || '',
+        width: rec.width,
+        height: rec.height,
+        year: rec.year,
+        date: rec.date,
+        place: rec.place,
+        people: rec.people || [],
+        note: rec.note || '',
+        alt: rec.alt || `${rec.place}, ${rec.date}`,
+        featured: Boolean(rec.featured),
+        isLocal: true,
+        publishedCommit: rec.publishedCommit || null,
+        fullBlob: rec.fullBlob,
+        thumbBlob: rec.thumbBlob,
+      };
+    });
+
+    return [...localHydrated, ...staticMoments];
+  }, [localRecords, objectUrls]);
 
   const featuredMoment = useMemo(
-    () => moments.find((m) => m.featured) || moments[0],
-    []
+    () => allMoments.find((m) => m.featured) || allMoments[0],
+    [allMoments]
   );
 
   const allPeople = useMemo(() => {
     const unique = new Set();
-    moments.forEach((m) => (m.people || []).forEach((p) => unique.add(p)));
+    allMoments.forEach((m) => (m.people || []).forEach((p) => unique.add(p)));
     return ['All', ...Array.from(unique)];
-  }, []);
+  }, [allMoments]);
 
-  // Show filter pills automatically once the album grows beyond a handful of photos
-  const showFilters = moments.length >= 4 && allPeople.length > 2;
+  const showFilters = allMoments.length >= 4 && allPeople.length > 2;
 
   const visibleMoments = useMemo(() => {
-    if (!showFilters || selectedPerson === 'All') return moments;
-    return moments.filter((m) => (m.people || []).includes(selectedPerson));
-  }, [showFilters, selectedPerson]);
+    if (!showFilters || selectedPerson === 'All') return allMoments;
+    return allMoments.filter((m) => (m.people || []).includes(selectedPerson));
+  }, [allMoments, showFilters, selectedPerson]);
 
   const yearGroups = useMemo(() => {
     const grouped = new Map();
@@ -39,17 +156,20 @@ function App() {
   }, [visibleMoments]);
 
   const yearLabel = useMemo(() => {
-    const years = Array.from(new Set(moments.map((m) => m.year))).sort((a, b) => a - b);
+    const years = Array.from(new Set(allMoments.map((m) => m.year))).sort((a, b) => a - b);
     if (years.length === 0) return '';
     return years.length === 1 ? `${years[0]}` : `${years[0]}–${years[years.length - 1]}`;
-  }, []);
+  }, [allMoments]);
 
-  const openLightbox = useCallback((momentId, event) => {
-    const index = moments.findIndex((m) => m.id === momentId);
-    if (index === -1) return;
-    lastTriggerRef.current = event?.currentTarget || null;
-    setActiveIndex(index);
-  }, []);
+  const openLightbox = useCallback(
+    (momentId, event) => {
+      const index = allMoments.findIndex((m) => m.id === momentId);
+      if (index === -1) return;
+      lastTriggerRef.current = event?.currentTarget || null;
+      setActiveIndex(index);
+    },
+    [allMoments]
+  );
 
   const closeLightbox = useCallback(() => {
     setActiveIndex(null);
@@ -59,13 +179,115 @@ function App() {
     }
   }, []);
 
-  const momentCountLabel = `${moments.length} ${moments.length === 1 ? 'moment' : 'moments'}`;
+  const handleSaveLocal = useCallback(
+    async (record) => {
+      await saveLocalMoment(record);
+      setLocalRecords((prev) => {
+        const filtered = prev.filter((r) => r.id !== record.id);
+        return [record, ...filtered];
+      });
+      if (!record.publishedCommit) {
+        showToast(`Saved “${record.place}” on this device.`, 'success');
+      }
+    },
+    [showToast]
+  );
+
+  const handlePublished = useCallback(
+    (moment) => {
+      showToast(
+        `Published “${moment.place}” to GitHub! It will appear for everyone after the site rebuilds (~1–2 min).`,
+        'success'
+      );
+    },
+    [showToast]
+  );
+
+  const handleDeleteLocal = useCallback(
+    async (id) => {
+      const target = localRecords.find((r) => r.id === id);
+      await deleteLocalMoment(id);
+      setLocalRecords((prev) => prev.filter((r) => r.id !== id));
+      setActiveIndex(null);
+      if (target) {
+        showToast(`Removed “${target.place}” from this device.`);
+      }
+    },
+    [localRecords, showToast]
+  );
+
+  const handlePublishLocal = useCallback(
+    async (moment) => {
+      const config = loadPublishConfig();
+      if (!config.token.trim()) {
+        setActiveIndex(null);
+        setIsUploadOpen(true);
+        showToast('Connect your GitHub token in Publishing settings to publish live.', 'info');
+        return;
+      }
+
+      const rawRecord = localRecords.find((r) => r.id === moment.id);
+      if (!rawRecord?.fullBlob) return;
+
+      setIsPublishingId(moment.id);
+      try {
+        const result = await publishMomentToGitHub({
+          config,
+          moment: rawRecord,
+          fullBlob: rawRecord.fullBlob,
+          thumbBlob: rawRecord.thumbBlob || rawRecord.fullBlob,
+        });
+        const updated = { ...rawRecord, publishedCommit: result.commitSha };
+        await saveLocalMoment(updated);
+        setLocalRecords((prev) =>
+          prev.map((r) => (r.id === moment.id ? updated : r))
+        );
+        handlePublished(rawRecord, result);
+      } catch (err) {
+        showToast(err.message || 'Could not publish photo.', 'error');
+      } finally {
+        setIsPublishingId(null);
+      }
+    },
+    [localRecords, handlePublished, showToast]
+  );
+
+  const momentCountLabel = `${allMoments.length} ${allMoments.length === 1 ? 'moment' : 'moments'}`;
 
   return (
     <div className="App">
       <div className="paper-grain" aria-hidden="true" />
 
-      <header className="hero">
+      <nav className="topbar" aria-label="Primary">
+        <div className="topbar-inner">
+          <a className="topbar-brand" href="#top">
+            <span>Tony &amp; Anna</span>
+          </a>
+          <button
+            type="button"
+            className="add-photo-btn"
+            onClick={() => setIsUploadOpen(true)}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            <span>Add photo</span>
+          </button>
+        </div>
+      </nav>
+
+      <header id="top" className="hero">
         <div className="hero-inner">
           <div className="hero-copy">
             <p className="eyebrow">
@@ -90,23 +312,25 @@ function App() {
               <span>{momentCountLabel}</span>
             </div>
 
-            <a className="hero-cta" href="#journal">
-              <span>Browse the journal</span>
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M12 5v14" />
-                <path d="M19 12l-7 7-7-7" />
-              </svg>
-            </a>
+            <div className="hero-actions">
+              <a className="hero-cta" href="#journal">
+                <span>Browse the journal</span>
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 5v14" />
+                  <path d="M19 12l-7 7-7-7" />
+                </svg>
+              </a>
+            </div>
           </div>
 
           {featuredMoment && (
@@ -191,6 +415,11 @@ function App() {
                                 : '(max-width: 767px) 92vw, 600px'
                             }
                           />
+                          {m.isLocal && (
+                            <span className="local-badge">
+                              {m.publishedCommit ? 'Publishing…' : 'On this device'}
+                            </span>
+                          )}
                         </div>
                         <figcaption className="print-caption">
                           <div className="print-caption-top">
@@ -219,11 +448,31 @@ function App() {
       </footer>
 
       <Lightbox
-        moments={moments}
+        moments={allMoments}
         activeIndex={activeIndex}
         onClose={closeLightbox}
         onNavigate={setActiveIndex}
+        onDeleteLocal={handleDeleteLocal}
+        onPublishLocal={handlePublishLocal}
+        isPublishingId={isPublishingId}
       />
+
+      <UploadModal
+        isOpen={isUploadOpen}
+        onClose={() => setIsUploadOpen(false)}
+        onSaveLocal={handleSaveLocal}
+        onPublished={handlePublished}
+      />
+
+      {toast && (
+        <div
+          className={`toast ${toast.tone === 'error' ? 'is-error' : ''}`}
+          role="status"
+          onClick={() => setToast(null)}
+        >
+          {toast.message}
+        </div>
+      )}
     </div>
   );
 }

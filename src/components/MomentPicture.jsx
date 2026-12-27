@@ -1,16 +1,24 @@
-const withPublicUrl = (path) => `${process.env.PUBLIC_URL || ''}${path}`;
+const resolveUrl = (path) => {
+  if (!path) return '';
+  if (/^(blob:|data:|https?:)/.test(path)) return path;
+  return `${process.env.PUBLIC_URL || ''}${path}`;
+};
 
 function MomentPicture({ moment, sizes, priority = false, className = '' }) {
-  const fullJpg = withPublicUrl(moment.src);
-  const smJpg = moment.src800 ? withPublicUrl(moment.src800) : null;
+  const fullSrc = resolveUrl(moment.src);
+  const smSrc = moment.src800 ? resolveUrl(moment.src800) : null;
+  const isExternalOrBlob = /^(blob:|data:)/.test(fullSrc);
 
-  const jpgSrcSet = smJpg ? `${smJpg} 800w, ${fullJpg} ${moment.width}w` : undefined;
+  const srcSet =
+    !isExternalOrBlob && smSrc
+      ? `${smSrc} 800w, ${fullSrc} ${moment.width}w`
+      : undefined;
 
   return (
     <img
-      src={fullJpg}
-      srcSet={jpgSrcSet}
-      sizes={sizes}
+      src={fullSrc}
+      srcSet={srcSet}
+      sizes={srcSet ? sizes : undefined}
       width={moment.width}
       height={moment.height}
       alt={moment.alt}
