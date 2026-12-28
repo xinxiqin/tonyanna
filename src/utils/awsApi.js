@@ -1,6 +1,5 @@
-import { blobToBase64 } from './imageProcessor';
-
 const PASSCODE_STORAGE_KEY = 'tonyanna-family-passcode';
+const CACHE_CONTROL = 'public, max-age=31536000, immutable';
 
 export function getApiUrl() {
   return (process.env.REACT_APP_API_URL || '').trim().replace(/\/+$/, '');
@@ -54,25 +53,77 @@ export async function fetchCloudMoments() {
   });
 
   if (!response.ok) {
-    throw new Error(await parseErrorMessage(response, 'Could not load cloud photos.'));
+    throw new Error(await parseErrorMessage(response, 'Could not load cloud media.'));
   }
 
   const data = await response.json();
   return Array.isArray(data.moments) ? data.moments : [];
 }
 
-export async function uploadCloudMoment({ moment, fullBlob, thumbBlob, passcode }) {
+async function putFileToS3(url, body, contentType) {
+  const response = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': contentType,
+      'Cache-Control': CACHE_CONTROL,
+    },
+    body,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Direct upload to S3 failed (${response.status}).`);
+  }
+}
+
+export async function uploadCloudMoment({
+  moment,
+  fullBlob,
+  thumbBlob,
+  videoFile,
+  posterBlob,
+  passcode,
+  onProgress,
+}) {
   const apiUrl = getApiUrl();
   if (!apiUrl) {
     throw new Error('AWS backend is not connected yet. See aws/README.md to finish setup.');
   }
 
-  const [fullBase64, thumbBase64] = await Promise.all([
-    blobToBase64(fullBlob),
-    blobToBase64(thumbBlob),
-  ]);
+  const mediaType = moment.mediaType === 'video' ? 'video' : 'image';
 
-  const response = await fetch(`${apiUrl}/moments`, {
+  onProgress?.('Preparing secure upload…');
+  const signRes = await fetch(`${apiUrl}/upload-url`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-admin-passcode': passcode,
+    },
+    body: JSON.stringify({ id: moment.id, mediaType }),
+  });
+
+  if (!signRes.ok) {
+    throw new Error(
+      await parseErrorMessage(signRes, `Could not authorize upload (${signRes.status}).`)
+    );
+  }
+
+  const signed = await signRes.json();
+
+  onProgress?.(mediaType === 'video' ? 'Uploading MP4 to AWS…' : 'Uploading photo to AWS…');
+  if (mediaType === 'video') {
+    await Promise.all([
+      putFileToS3(signed.videoPutUrl, videoFile, 'video/mp4'),
+      putFileToS3(signed.posterPutUrl, posterBlob, 'image/jpeg'),
+    ]);
+  } else {
+    await Promise.all([
+      putFileToS3(signed.fullPutUrl, fullBlob, 'image/jpeg'),
+      putFileToS3(signed.thumbPutUrl, thumbBlob, 'image/jpeg'),
+    ]);
+  }
+
+  onProgress?.('Saving moment details…');
+  const saveRes = await fetch(`${apiUrl}/moments`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -80,6 +131,7 @@ export async function uploadCloudMoment({ moment, fullBlob, thumbBlob, passcode 
     },
     body: JSON.stringify({
       id: moment.id,
+      mediaType,
       place: moment.place,
       date: moment.date,
       year: moment.year,
@@ -89,18 +141,16 @@ export async function uploadCloudMoment({ moment, fullBlob, thumbBlob, passcode 
       width: moment.width,
       height: moment.height,
       featured: Boolean(moment.featured),
-      fullBase64,
-      thumbBase64,
     }),
   });
 
-  if (!response.ok) {
+  if (!saveRes.ok) {
     throw new Error(
-      await parseErrorMessage(response, `Upload failed (${response.status}).`)
+      await parseErrorMessage(saveRes, `Saving moment failed (${saveRes.status}).`)
     );
   }
 
-  const data = await response.json();
+  const data = await saveRes.json();
   return data.moment;
 }
 

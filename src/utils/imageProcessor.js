@@ -98,11 +98,70 @@ export async function processPhotoFile(file) {
   ]);
 
   return {
+    mediaType: 'image',
     width: full.width,
     height: full.height,
     fullBlob: full.blob,
     thumbBlob: thumb.blob,
   };
+}
+
+export function processVideoFile(file) {
+  if (!file) return Promise.reject(new Error('Please choose a video file.'));
+  if (file.size > 100 * 1024 * 1024) {
+    return Promise.reject(new Error('Please choose a video under 100 MB.'));
+  }
+
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.muted = true;
+    video.playsInline = true;
+
+    const cleanup = () => URL.revokeObjectURL(objectUrl);
+
+    video.onerror = () => {
+      cleanup();
+      reject(new Error('Could not read this MP4 video in your browser.'));
+    };
+
+    video.onloadeddata = () => {
+      try {
+        video.currentTime = Math.min(0.25, (video.duration || 0) / 2);
+      } catch {
+        // Ignore seek error and capture current frame
+      }
+    };
+
+    video.onseeked = async () => {
+      try {
+        const w = video.videoWidth || 1280;
+        const h = video.videoHeight || 720;
+        const poster = await renderResizedBlob(video, 1000, 0.82);
+        cleanup();
+        resolve({
+          mediaType: 'video',
+          width: w,
+          height: h,
+          videoFile: file,
+          posterBlob: poster.blob,
+        });
+      } catch (err) {
+        cleanup();
+        reject(err);
+      }
+    };
+
+    video.src = objectUrl;
+  });
+}
+
+export async function processMediaFile(file) {
+  if (!file) throw new Error('Please choose a photo or MP4 video.');
+  const isVideo =
+    file.type.startsWith('video/') || /\.mp4$/i.test(file.name || '');
+  return isVideo ? processVideoFile(file) : processPhotoFile(file);
 }
 
 export function blobToBase64(blob) {

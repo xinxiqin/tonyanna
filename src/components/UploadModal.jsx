@@ -3,7 +3,7 @@ import {
   createMomentId,
   formatIsoDate,
   getDefaultIsoDate,
-  processPhotoFile,
+  processMediaFile,
 } from '../utils/imageProcessor';
 import {
   clearPasscode,
@@ -86,18 +86,19 @@ function UploadModal({ isOpen, onClose, onUploaded }) {
     if (!file) return;
     setError('');
     setIsProcessing(true);
-    setStatusMessage('Resizing photo…');
+    setStatusMessage('Preparing media…');
 
     try {
-      const result = await processPhotoFile(file);
+      const result = await processMediaFile(file);
       if (previewUrl) URL.revokeObjectURL(previewUrl);
-      const nextUrl = URL.createObjectURL(result.thumbBlob);
+      const previewBlob = result.mediaType === 'video' ? result.posterBlob : result.thumbBlob;
+      const nextUrl = URL.createObjectURL(previewBlob);
       setProcessed(result);
       setPreviewUrl(nextUrl);
       setIsoDate(getDefaultIsoDate(file));
       setStatusMessage('');
     } catch (err) {
-      setError(err.message || 'Could not process this image.');
+      setError(err.message || 'Could not process this file.');
       setStatusMessage('');
     } finally {
       setIsProcessing(false);
@@ -135,7 +136,7 @@ function UploadModal({ isOpen, onClose, onUploaded }) {
       return;
     }
     if (!processed) {
-      setError('Please choose a photo first.');
+      setError('Please choose a photo or MP4 video first.');
       return;
     }
     if (!cleanPlace) {
@@ -156,12 +157,13 @@ function UploadModal({ isOpen, onClose, onUploaded }) {
       : `${peopleText} at ${cleanPlace} on ${displayDate}`;
 
     setIsSubmitting(true);
-    setStatusMessage('Uploading to AWS…');
+    setStatusMessage('Starting upload…');
 
     try {
       const savedMoment = await uploadCloudMoment({
         moment: {
           id,
+          mediaType: processed.mediaType,
           width: processed.width,
           height: processed.height,
           year,
@@ -174,7 +176,10 @@ function UploadModal({ isOpen, onClose, onUploaded }) {
         },
         fullBlob: processed.fullBlob,
         thumbBlob: processed.thumbBlob,
+        videoFile: processed.videoFile,
+        posterBlob: processed.posterBlob,
         passcode: passcode.trim(),
+        onProgress: setStatusMessage,
       });
 
       if (rememberPasscode) {
@@ -212,7 +217,7 @@ function UploadModal({ isOpen, onClose, onUploaded }) {
         <div className="upload-header">
           <div>
             <p className="upload-eyebrow">Live AWS upload</p>
-            <h2 id="upload-modal-title">Add a photo</h2>
+            <h2 id="upload-modal-title">Add a photo or video</h2>
           </div>
           <button
             type="button"
@@ -239,7 +244,7 @@ function UploadModal({ isOpen, onClose, onUploaded }) {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/*,video/mp4,.mp4"
               className="visually-hidden"
               onChange={(event) => {
                 const file = event.target.files?.[0];
@@ -283,14 +288,22 @@ function UploadModal({ isOpen, onClose, onUploaded }) {
                   <line x1="12" y1="3" x2="12" y2="15" />
                 </svg>
                 <p className="dropzone-title">
-                  {isProcessing ? 'Preparing photo…' : 'Drop a photo here'}
+                  {isProcessing ? 'Preparing media…' : 'Drop a photo or MP4 here'}
                 </p>
                 <p className="dropzone-sub">or click to choose from your device</p>
               </div>
             ) : (
               <div className="preview-print">
                 <div className="print-media">
-                  <img src={previewUrl} alt={place || 'Selected photo preview'} />
+                  <img src={previewUrl} alt={place || 'Selected media preview'} />
+                  {processed?.mediaType === 'video' && (
+                    <span className="video-badge" aria-hidden="true">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M8 5v14l11-7z" />
+                      </svg>
+                      <span>MP4</span>
+                    </span>
+                  )}
                 </div>
                 <div className="print-caption">
                   <div className="print-caption-top">
@@ -305,7 +318,7 @@ function UploadModal({ isOpen, onClose, onUploaded }) {
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isSubmitting}
                 >
-                  Choose a different photo
+                  Choose a different file
                 </button>
               </div>
             )}

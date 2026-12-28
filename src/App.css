@@ -272,6 +272,24 @@
   background: var(--paper-deep);
 }
 
+.video-badge {
+  position: absolute;
+  bottom: 0.65rem;
+  right: 0.65rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: 999px;
+  background: rgba(25, 19, 16, 0.78);
+  color: #fffaf3;
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  backdrop-filter: blur(4px);
+}
+
 .print-media img {
   display: block;
   width: 100%;

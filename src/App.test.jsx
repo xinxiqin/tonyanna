@@ -33,14 +33,14 @@ test('opens AWS upload modal and closes on Escape', () => {
   render(<App />);
 
   userEvent.click(screen.getByRole('button', { name: /add photo/i }));
-  const modal = screen.getByRole('dialog', { name: /add a photo/i });
+  const modal = screen.getByRole('dialog', { name: /add a photo or video/i });
   expect(modal).toBeInTheDocument();
-  expect(within(modal).getByText(/drop a photo here/i)).toBeInTheDocument();
+  expect(within(modal).getByText(/drop a photo or mp4 here/i)).toBeInTheDocument();
   expect(within(modal).getByLabelText(/family passcode/i)).toBeInTheDocument();
   expect(
     within(modal).getByRole('button', { name: /upload to tonyanna\.com/i })
   ).toBeInTheDocument();
 
   userEvent.keyboard('{Escape}');
-  expect(screen.queryByRole('dialog', { name: /add a photo/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('dialog', { name: /add a photo or video/i })).not.toBeInTheDocument();
 });
