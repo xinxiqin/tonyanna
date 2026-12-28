@@ -106,6 +106,34 @@ export async function processPhotoFile(file) {
   };
 }
 
+function createFallbackVideoPoster() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 960;
+  canvas.height = 540;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return Promise.reject(new Error('Canvas unavailable.'));
+  ctx.fillStyle = '#2a221d';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = 'rgba(250, 246, 240, 0.14)';
+  ctx.beginPath();
+  ctx.arc(480, 270, 56, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#faf6f0';
+  ctx.beginPath();
+  ctx.moveTo(464, 242);
+  ctx.lineTo(508, 270);
+  ctx.lineTo(464, 298);
+  ctx.closePath();
+  ctx.fill();
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => (blob ? resolve({ blob, width: 960, height: 540 }) : reject(new Error('Poster failed.'))),
+      'image/jpeg',
+      0.84
+    );
+  });
+}
+
 export function processVideoFile(file) {
   if (!file) return Promise.reject(new Error('Please choose a video file.'));
   if (file.size > 100 * 1024 * 1024) {
@@ -115,30 +143,32 @@ export function processVideoFile(file) {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const video = document.createElement('video');
-    video.preload = 'metadata';
+    video.preload = 'auto';
     video.muted = true;
     video.playsInline = true;
 
-    const cleanup = () => URL.revokeObjectURL(objectUrl);
+    let settled = false;
+    let seekFallbackTimer = null;
+    let overallTimer = null;
 
-    video.onerror = () => {
-      cleanup();
-      reject(new Error('Could not read this MP4 video in your browser.'));
+    const cleanup = () => {
+      if (seekFallbackTimer) clearTimeout(seekFallbackTimer);
+      if (overallTimer) clearTimeout(overallTimer);
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(objectUrl);
     };
 
-    video.onloadeddata = () => {
-      try {
-        video.currentTime = Math.min(0.25, (video.duration || 0) / 2);
-      } catch {
-        // Ignore seek error and capture current frame
-      }
-    };
-
-    video.onseeked = async () => {
+    const finishWithVideoFrame = async () => {
+      if (settled) return;
+      settled = true;
       try {
         const w = video.videoWidth || 1280;
         const h = video.videoHeight || 720;
-        const poster = await renderResizedBlob(video, 1000, 0.82);
+        const poster =
+          video.videoWidth > 0
+            ? await renderResizedBlob(video, 1000, 0.82)
+            : await createFallbackVideoPoster();
         cleanup();
         resolve({
           mediaType: 'video',
@@ -153,7 +183,58 @@ export function processVideoFile(file) {
       }
     };
 
+    const finishWithFallbackPoster = async () => {
+      if (settled) return;
+      settled = true;
+      try {
+        const w = video.videoWidth || 1280;
+        const h = video.videoHeight || 720;
+        const poster = await createFallbackVideoPoster();
+        cleanup();
+        resolve({
+          mediaType: 'video',
+          width: w,
+          height: h,
+          videoFile: file,
+          posterBlob: poster.blob,
+        });
+      } catch (err) {
+        cleanup();
+        reject(err);
+      }
+    };
+
+    overallTimer = setTimeout(finishWithFallbackPoster, 3000);
+
+    video.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('Could not read this MP4 video in your browser.'));
+    };
+
+    video.onloadeddata = () => {
+      if (settled) return;
+      const target =
+        Number.isFinite(video.duration) && video.duration > 0.2
+          ? Math.min(0.25, video.duration / 2)
+          : 0;
+
+      if (target > 0.01) {
+        seekFallbackTimer = setTimeout(finishWithVideoFrame, 700);
+        try {
+          video.currentTime = target;
+        } catch {
+          finishWithVideoFrame();
+        }
+      } else {
+        finishWithVideoFrame();
+      }
+    };
+
+    video.onseeked = finishWithVideoFrame;
     video.src = objectUrl;
+    video.load();
   });
 }
 
