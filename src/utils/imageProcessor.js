@@ -165,17 +165,19 @@ export function processVideoFile(file) {
       try {
         const w = video.videoWidth || 1280;
         const h = video.videoHeight || 720;
-        const poster =
-          video.videoWidth > 0
-            ? await renderResizedBlob(video, 1000, 0.82)
-            : await createFallbackVideoPoster();
+        const canDraw = video.readyState >= 2 && video.videoWidth > 0;
+        const poster = canDraw
+          ? await renderResizedBlob(video, 1000, 0.82)
+          : await createFallbackVideoPoster();
+        const finalPoster =
+          poster.blob.size < 2500 ? await createFallbackVideoPoster() : poster;
         cleanup();
         resolve({
           mediaType: 'video',
           width: w,
           height: h,
           videoFile: file,
-          posterBlob: poster.blob,
+          posterBlob: finalPoster.blob,
         });
       } catch (err) {
         cleanup();

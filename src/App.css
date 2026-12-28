@@ -290,7 +290,8 @@
   backdrop-filter: blur(4px);
 }
 
-.print-media img {
+.print-media img,
+.print-media video {
   display: block;
   width: 100%;
   height: auto;
@@ -298,7 +299,8 @@
 }
 
 @media (hover: hover) {
-  .print-button:hover .print-media img {
+  .print-button:hover .print-media img,
+  .print-button:hover .print-media video {
     transform: scale(1.018);
   }
 }
