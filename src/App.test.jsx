@@ -14,7 +14,7 @@ test('opens lightbox, navigates between unique moments, and closes on Escape', (
   render(<App />);
 
   userEvent.click(
-    screen.getByRole('button', { name: /view larger photo: enson/i })
+    screen.getAllByRole('button', { name: /view larger photo: enson/i })[0]
   );
 
   const dialog = screen.getByRole('dialog');

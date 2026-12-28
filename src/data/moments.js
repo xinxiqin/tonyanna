@@ -27,7 +27,7 @@ const moments = [
     people: ['Tony', 'Mom', 'Dad'],
     note: 'Late afternoon light in front of Wilson Library.',
     alt: 'Tony with Mom and Dad on the lawn in front of Wilson Library at UNC',
-    featured: true,
+    featured: false,
   },
 ];
 

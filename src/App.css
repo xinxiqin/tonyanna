@@ -220,6 +220,10 @@
   width: min(100%, 405px);
 }
 
+.hero-feature.is-landscape {
+  width: min(100%, 480px);
+}
+
 /* ==================== Print Frames (Shared) ==================== */
 .print-button {
   display: block;

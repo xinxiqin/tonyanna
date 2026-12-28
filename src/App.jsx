@@ -233,7 +233,11 @@ function App() {
           </div>
 
           {featuredMoment && (
-            <figure className="hero-feature">
+            <figure
+              className={`hero-feature ${
+                featuredMoment.height > featuredMoment.width ? 'is-portrait' : 'is-landscape'
+              }`}
+            >
               <button
                 type="button"
                 className="print-button hero-frame"
