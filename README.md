@@ -1,70 +1,71 @@
-# Getting Started with Create React App
+# Tony & Anna · Family Journal (`tonyanna.com`)
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+A quiet, responsive family photo and video journal built with React and a minimal serverless AWS backend.
 
-## Available Scripts
+---
 
-In the project directory, you can run:
+## Architecture Overview
 
-### `npm start`
+```
+Browser (https://tonyanna.com, hosted on AWS Amplify / CloudFront)
+  │
+  ├── Static built-in photos ──▶ src/data/moments.js + public/photos/*
+  │
+  └── Dynamic media & metadata (REACT_APP_API_URL)
+        │
+        ├── GET  /moments        ──▶ Lambda ──▶ DynamoDB (lists uploaded moments)
+        ├── POST /upload-url     ──▶ Lambda ──▶ Returns 5-min S3 presigned PUT URLs
+        ├── PUT  <presignedUrl>  ──▶ Direct browser upload to Amazon S3 (/photos/*)
+        ├── POST /moments        ──▶ Lambda ──▶ DynamoDB (saves caption, date, people, note)
+        └── DELETE /moments/:id  ──▶ Lambda ──▶ Deletes S3 objects + DynamoDB item
+```
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+---
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+## Frontend (`src/`)
 
-### `npm test`
+- **`src/App.jsx` & `src/App.css`**
+  - Fetches cloud moments from AWS on load (`fetchCloudMoments`) and merges them ahead of the built-in static moments in `src/data/moments.js`.
+  - Picks the hero media (`featured: true`, or the newest moment if none is marked featured) and renders the split hero, year-grouped chapters (`2026`, `2025`, …), and optional people filter pills (shown automatically once there are 4+ moments).
+- **`src/components/MomentPicture.jsx`**
+  - Renders images with responsive `srcSet` (`800w` + full resolution).
+  - Renders videos as muted, looping inline previews (`#t=0.5`, `playsInline`) with a `▶ Video` badge so video cards display motion immediately without clicking.
+- **`src/components/Lightbox.jsx`**
+  - Full-screen viewer with keyboard navigation (`Escape`, `ArrowLeft`, `ArrowRight`), scroll lock, focus restoration, HTML5 `<video controls autoPlay playsInline>` playback for videos, and a **Delete photo** action for cloud moments.
+- **`src/components/UploadModal.jsx` & `src/utils/imageProcessor.js`**
+  - Resizes photos in the browser via `<canvas>` into two progressive-ready JPEGs (`1600px` max edge + `800px` thumbnail) before uploading.
+  - For `.mp4` videos (up to 100 MB), reads dimensions and captures a poster JPEG frame (with a 700 ms seek fallback and 3-second timeout fallback so preparation never hangs).
+- **`src/utils/awsApi.js`**
+  - Reads `process.env.REACT_APP_API_URL` (baked in at build time by Create React App).
+  - Handles `GET /moments`, presigned S3 uploads (`POST /upload-url` → direct `PUT` to S3 → `POST /moments`), and `DELETE /moments/:id`.
+  - Optionally remembers the family passcode in `localStorage` (`tonyanna-family-passcode`).
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+---
 
-### `npm run build`
+## Backend (`aws/template.yaml`)
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+Deployed as a single AWS CloudFormation stack (see [`aws/README.md`](./aws/README.md) for setup steps):
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+1. **Amazon S3 (`MediaBucket` — `tonyanna-photos-<account>-<region>`)**
+   - Public read (`s3:GetObject`) is enabled **only** on `photos/*`; public ACLs are blocked.
+   - CORS allows `GET`, `HEAD`, and `PUT` from `https://tonyanna.com`, `https://www.tonyanna.com`, and `http://localhost:3000`.
+   - Uploaded files use `Cache-Control: public, max-age=31536000, immutable`.
+2. **Amazon DynamoDB (`MomentsTable`)**
+   - On-demand (`PAY_PER_REQUEST`) table keyed by `id` (`String`).
+   - Stores `id`, `mediaType` (`image` or `video`), `src`, `src800` / `poster`, `width`, `height`, `year`, `date`, `place`, `people`, `note`, `alt`, `featured`, and `createdAt`.
+3. **AWS Lambda Function URL (`ApiFunction` — `nodejs20.x`)**
+   - `GET /moments` — Public; scans DynamoDB and returns moments sorted newest-first.
+   - `POST /upload-url` — Passcode-protected; validates `id` and `mediaType`, returns 5-minute presigned S3 `PUT` URLs.
+   - `POST /moments` — Passcode-protected; clears previous `featured` flags on cloud items if `featured: true`, and saves metadata to DynamoDB.
+   - `DELETE /moments/:id` — Passcode-protected; deletes `.jpg`, `-800.jpg`, `.mp4`, `-poster.jpg` from S3 and removes the DynamoDB item.
+   - **Auth:** Write/delete routes check the `x-admin-passcode` header against the stack's `ADMIN_PASSCODE` parameter using SHA-256 + `crypto.timingSafeEqual`. No AWS credentials are ever shipped to the browser.
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+---
 
-### `npm run eject`
+## Local Development & Scripts
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
+- `npm start` — Run locally at `http://localhost:3000` (set `REACT_APP_API_URL=...` in `.env.local` to connect to your AWS API).
+- `npm test -- --watchAll=false` — Run the React Testing Library suite (`src/App.test.jsx`).
+- `npm run build` — Build the production bundle into `build/`.
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
-
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
-
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
-
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
-
-### Code Splitting
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
-
-### Analyzing the Bundle Size
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
-
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `npm run build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+For step-by-step AWS CloudFormation & Amplify setup instructions, see [`aws/README.md`](./aws/README.md).
